@@ -1,0 +1,7 @@
+.git
+.github
+.env
+*.md
+dist/
+*.tar
+*.tar.gz

@@ -1,0 +1,52 @@
+#
+# 离线构建用：宿主/构建机连不上官方下载站时，先在能上网的机器上下载二进制：
+#   mkdir -p bin
+#   wget -O bin/shenzhuo https://download.shenzhuohl.com/down/chuantou/linux/9.4.1/x86_64/shenzhuo
+#   chmod +x bin/shenzhuo
+# 然后：
+#   docker build -f Dockerfile.offline -t babida:9.4.1 .
+#
+# 仓库里已附带一份校验过的 bin/shenzhuo（x86_64, 9.4.1），可直接用。
+
+ARG DEBIAN_VERSION=bookworm
+FROM debian:${DEBIAN_VERSION}-slim
+
+ARG SHENZHUO_VERSION=9.4.1
+ARG VCS_REF=unknown
+
+LABEL org.opencontainers.image.title="babida-shenzhuo-tunnel" \
+      org.opencontainers.image.description="非官方镜像：巴比达/神卓互联 内网穿透 Linux 客户端（离线构建）" \
+      org.opencontainers.image.version="${SHENZHUO_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="https://www.shenzhuohl.com/download.html" \
+      org.opencontainers.image.licenses="Proprietary"
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates tini coreutils; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /opt/shenzhuo /usr/local/shenzhuo; \
+    ln -sf /opt/shenzhuo/shenzhuo /usr/local/bin/shenzhuo
+
+COPY bin/shenzhuo /opt/shenzhuo/shenzhuo
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+RUN set -eux; \
+    size=$(wc -c < /opt/shenzhuo/shenzhuo); \
+    echo "shenzhuo 大小: ${size} 字节"; \
+    [ "$size" -gt 100000 ] || { echo "ERROR: bin/shenzhuo 太小，不像官方二进制" >&2; exit 1; }; \
+    magic=$(head -c 4 /opt/shenzhuo/shenzhuo | od -An -tx1 | tr -d ' \n'); \
+    [ "$magic" = "7f454c46" ] || { echo "ERROR: bin/shenzhuo 不是 ELF 可执行文件 (magic=$magic)" >&2; exit 1; }; \
+    chmod 0755 /opt/shenzhuo/shenzhuo /usr/local/bin/docker-entrypoint.sh
+
+ENV SHENZHUO_BIN=/opt/shenzhuo/shenzhuo \
+    SHENZHUO_HOME=/usr/local/shenzhuo \
+    SHENZHUO_VERSION=${SHENZHUO_VERSION} \
+    SHENZHUO_RESTART=1 \
+    SHENZHUO_RESTART_DELAY=10 \
+    HOME=/usr/local/shenzhuo
+
+WORKDIR /usr/local/shenzhuo
+VOLUME ["/usr/local/shenzhuo"]
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
