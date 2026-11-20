@@ -20,6 +20,18 @@ services:
     network_mode: host
     env_file:
       - .env
+    environment:
+      # 关键：清空代理变量。
+      # Docker 守护进程/宿主配了代理时会自动注入到容器里，而客户端是 Go 程序
+      # （用 net/http.ProxyFromEnvironment），会把登录请求发给这个代理，
+      # 实测报错：dial tcp 0.0.0.0:7500: connect: connection refused -> 登录服务器没成功
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      ALL_PROXY: ""
+      all_proxy: ""
+      NO_PROXY: "127.0.0.1,localhost"
     volumes:
       # 客户端运行状态/配置持久化，避免重建容器后需要重新登录
       - babida-data:/usr/local/shenzhuo

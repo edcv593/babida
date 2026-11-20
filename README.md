@@ -236,6 +236,7 @@ CI 手动触发：Actions → build-and-push → **Run workflow** → `platforms
 
 | 现象 | 原因 / 处理 |
 | --- | --- |
+| 日志出现 `dial tcp 0.0.0.0:7500: connect: connection refused` + `登录服务器没成功` | 容器继承了宿主/Docker 守护进程的代理变量（客户端是 Go 程序，走 `net/http.ProxyFromEnvironment`）。`docker inspect babida --format '{{json .Config.Env}}'` 里能看到 `HTTP_PROXY=...:7500`。修法：`-e HTTP_PROXY= -e HTTPS_PROXY= -e ALL_PROXY= -e NO_PROXY=127.0.0.1,localhost`，本仓库的 compose 已内置清空 |
 | CI 报 404 / 下载内容过小 | 官方换了版本目录。去[下载页](https://www.shenzhuohl.com/download.html)或[Linux 教程](https://www.shenzhuohl.com/help/1/17912613429935980.html)确认版本号，Run workflow 时把 `version` 改掉 |
 | `denied` / `unauthorized` 拉镜像 | package 还是私有：改 Public，或 `docker login ghcr.io` 带 `read:packages` 的 PAT |
 | `no matching manifest for linux/arm64` | 镜像只有 amd64；按第 6 节构建 arm64 |
