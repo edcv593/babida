@@ -2,8 +2,8 @@
 # 巴比达/神卓互联 内网穿透 客户端容器入口脚本
 #
 # 用法（三选一）：
-#   1) 命令行参数：  docker run ... <账号> <密码>
-#   2) 环境变量：    -e SHENZHUO_USER=账号 -e SHENZHUO_PASS=密码
+#   1) docker-compose.yml 里填 SHENZHUO_USER / SHENZHUO_PASS（推荐）
+#   2) 命令行参数：  docker run ... <账号> <密码>
 #   3) 环境文件：    --env-file .env
 #
 # 官方 Linux 版启动方式为：./shenzhuo 账号 密码
@@ -21,12 +21,16 @@ usage() {
 巴比达 / 神卓互联 内网穿透 客户端（容器版）
 
 用法:
+  # 推荐：编辑 docker-compose.yml 里的 SHENZHUO_USER / SHENZHUO_PASS
+  docker compose up -d
+
+  # 或环境变量
   docker run -d --name babida --restart unless-stopped --network host \
     -v babida-data:/usr/local/shenzhuo \
     -e SHENZHUO_USER=你的账号 -e SHENZHUO_PASS=你的密码 \
     ghcr.io/<owner>/babida:latest
 
-  # 或直接用位置参数（等价于官方 ./shenzhuo 账号 密码）
+  # 或位置参数（等价于官方 ./shenzhuo 账号 密码）
   docker run ... ghcr.io/<owner>/babida:latest 账号 密码
 
 环境变量:
@@ -39,7 +43,8 @@ usage() {
 注意:
   1. 控制台里创建/修改映射后，需要重启容器才生效：docker restart babida
   2. 建议 --network host，这样控制台里映射 127.0.0.1:端口 才能直达宿主机服务
-  3. 密码请放在 .env 文件里（chmod 600），不要写在 docker-compose.yml 里提交到仓库
+  3. 若宿主/Docker 配了 HTTP_PROXY 等代理变量，必须清空（compose 已内置），
+     否则 Go 客户端会把登录请求发给代理，报 dial tcp 0.0.0.0:7500
 EOF
 }
 
@@ -66,11 +71,44 @@ if [ "$#" -gt 0 ]; then
     exit 2
 fi
 
+# ---- 代理变量检测 -----------------------------------------------------------
+# 客户端是 Go 程序，net/http 会自动读取 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY。
+# 宿主或 Docker 守护进程配了代理时会被自动注入，导致登录请求被发到代理上，
+# 典型报错：dial tcp 0.0.0.0:7500: connect: connection refused -> 登录服务器没成功
+PROXY_SEEN=""
+if [ -n "${HTTP_PROXY:-}" ];  then PROXY_SEEN="$PROXY_SEEN HTTP_PROXY=${HTTP_PROXY}"; fi
+if [ -n "${HTTPS_PROXY:-}" ]; then PROXY_SEEN="$PROXY_SEEN HTTPS_PROXY=${HTTPS_PROXY}"; fi
+if [ -n "${http_proxy:-}" ];  then PROXY_SEEN="$PROXY_SEEN http_proxy=${http_proxy}"; fi
+if [ -n "${https_proxy:-}" ]; then PROXY_SEEN="$PROXY_SEEN https_proxy=${https_proxy}"; fi
+if [ -n "${ALL_PROXY:-}" ];   then PROXY_SEEN="$PROXY_SEEN ALL_PROXY=${ALL_PROXY}"; fi
+if [ -n "${all_proxy:-}" ];   then PROXY_SEEN="$PROXY_SEEN all_proxy=${all_proxy}"; fi
+if [ -n "$PROXY_SEEN" ]; then
+    echo "[entrypoint] ⚠️  检测到代理变量:$PROXY_SEEN" >&2
+    echo "[entrypoint] ⚠️  Go 客户端会走该代理，通常导致『登录服务器没成功』" >&2
+    echo "[entrypoint] ⚠️  请在 compose 中把它们置空：HTTP_PROXY= HTTPS_PROXY= ALL_PROXY=" >&2
+fi
+
+# ---- 缺少账号密码：明确报错并保持等待 ---------------------------------------
+# 不直接 exit，避免配合 restart:unless-stopped 造成每 10 秒重启刷日志。
 if [ -z "$USER_ARG" ] || [ -z "$PASS_ARG" ]; then
-    echo "[entrypoint] 缺少账号或密码。" >&2
-    echo "[entrypoint] 用 -e SHENZHUO_USER=... -e SHENZHUO_PASS=... 或命令行参数传入。" >&2
-    usage >&2
-    exit 2
+    cat >&2 <<'EOF'
+
+[entrypoint] ❌ 未配置账号或密码
+
+  请编辑 docker-compose.yml，填这两行：
+
+      SHENZHUO_USER: "你的神卓账号"
+      SHENZHUO_PASS: "你的密码"
+
+  保存后执行：
+
+      docker compose up -d --force-recreate
+      docker compose logs -f
+
+  容器现在保持等待状态，不会反复重启。
+
+EOF
+    while : ; do sleep 3600; done
 fi
 
 if [ ! -x "$BIN" ]; then
@@ -98,7 +136,7 @@ on_signal() {
 trap on_signal TERM INT
 
 while : ; do
-    [ "$stopping" = "1" ] && exit 0
+    if [ "$stopping" = "1" ]; then exit 0; fi
 
     "$BIN" "$USER_ARG" "$PASS_ARG" &
     child_pid=$!
