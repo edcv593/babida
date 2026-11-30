@@ -13,6 +13,11 @@
 #   该二进制是 **静态链接** 的 ELF64 x86_64 可执行文件（无 PT_INTERP、不依赖 libc.so.6），
 #   所以 alpine/musl 也能跑；这里仍用 debian-slim，纯粹为了少踩兼容坑（体积差 ~60MB）。
 #   ca-certificates 保留：静态链接的 TLS 实现通常仍会读 /etc/ssl/certs。
+#
+# 2026-11-30 更新：官方换了 CDN 域名。
+#   旧：https://download.shenzhuohl.com/down/chuantou/linux        （已失效，curl 返回 000）
+#   新：https://nas1314.shenzhuo.net:8091/cdnfile/download/chuantou/linux
+#   现在按「新 → 旧」顺序自动回退，任一可用即可构建。
 
 ARG DEBIAN_VERSION=bookworm
 
@@ -23,10 +28,11 @@ ARG TARGETARCH
 ARG SHENZHUO_VERSION=9.4.1
 # 可选：显式指定，取值 x86_64 / arm_64 / arm_32；留空则按 TARGETARCH 自动映射
 ARG SHENZHUO_ARCH=
-# 可选：二进制 sha256 校验（留空则跳过）。9.4.1/x86_64 的校验值见 README「校验值」一节
+# 可选：二进制 sha256 校验（留空则跳过）
 ARG SHENZHUO_SHA256=
-# 构建机无法直连官方下载站时，可换成自己的镜像地址（末尾不带 /shenzhuo）
-ARG SHENZHUO_BASE_URL=https://download.shenzhuohl.com/down/chuantou/linux
+# 下载源：主源 + 备用源，按顺序尝试
+ARG SHENZHUO_BASE_URL=https://nas1314.shenzhuo.net:8091/cdnfile/download/chuantou/linux
+ARG SHENZHUO_FALLBACK_BASE_URL=https://download.shenzhuohl.com/down/chuantou/linux
 
 RUN set -eux; \
     apt-get update; \
@@ -47,14 +53,27 @@ RUN set -eux; \
       x86_64|arm_64|arm_32) ;; \
       *) echo "ERROR: SHENZHUO_ARCH 只能是 x86_64 / arm_64 / arm_32，收到: $arch" >&2; exit 1 ;; \
     esac; \
-    url="${SHENZHUO_BASE_URL}/${SHENZHUO_VERSION}/${arch}/shenzhuo"; \
-    echo "下载: $url"; \
-    curl -fL --retry 5 --retry-delay 3 --retry-all-errors \
-         --connect-timeout 20 --max-time 600 \
-         -o /tmp/shenzhuo "$url"; \
-    size=$(wc -c < /tmp/shenzhuo); \
-    echo "大小: ${size} 字节"; \
-    [ "$size" -gt 100000 ] || { echo "ERROR: 下载内容过小，可能是 404 页面或版本目录已变更" >&2; exit 1; }; \
+    ok=0; \
+    for base in "$SHENZHUO_BASE_URL" "$SHENZHUO_FALLBACK_BASE_URL"; do \
+      url="${base}/${SHENZHUO_VERSION}/${arch}/shenzhuo"; \
+      echo "尝试下载: $url"; \
+      if curl -fL --retry 3 --retry-delay 3 --retry-all-errors \
+             --connect-timeout 20 --max-time 600 \
+             -o /tmp/shenzhuo "$url"; then \
+        size=$(wc -c < /tmp/shenzhuo); \
+        echo "大小: ${size} 字节"; \
+        if [ "$size" -gt 100000 ]; then ok=1; break; fi; \
+        echo "WARN: 内容过小，可能是 404 页面，换下一个源"; \
+      else \
+        echo "WARN: 该源下载失败，换下一个源"; \
+      fi; \
+    done; \
+    [ "$ok" = "1" ] || { \
+      echo "ERROR: 所有下载源均失败。" >&2; \
+      echo "  请到 https://www.shenzhuohl.com/download.html 核对最新版本号与 CDN 地址，" >&2; \
+      echo "  再通过 --build-arg SHENZHUO_VERSION=... / SHENZHUO_BASE_URL=... 覆盖。" >&2; \
+      exit 1; \
+    }; \
     magic=$(head -c 4 /tmp/shenzhuo | od -An -tx1 | tr -d ' \n'); \
     [ "$magic" = "7f454c46" ] || { echo "ERROR: 不是 ELF 可执行文件 (magic=$magic)" >&2; file /tmp/shenzhuo || true; exit 1; }; \
     file /tmp/shenzhuo; \
