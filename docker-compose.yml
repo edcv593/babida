@@ -1,9 +1,9 @@
 # 巴比达 / 神卓互联 内网穿透 客户端（非官方容器）
 #
 # 用法：
-#   cp .env.example .env && vi .env     # 填 GHCR 镜像地址 + 账号密码
-#   docker compose up -d
-#   docker compose logs -f
+#   1. 改下面 environment 里的 SHENZHUO_USER / SHENZHUO_PASS 两行
+#   2. docker compose up -d
+#   3. docker compose logs -f
 #
 # 注意：
 #   * network_mode: host 是有意的 —— 控制台里映射的 127.0.0.1:端口 才能直达宿主机服务。
@@ -13,14 +13,22 @@
 
 services:
   babida:
-    image: ${BABIDA_IMAGE:-babida:9.4.1}
+    image: ${BABIDA_IMAGE:-ghcr.io/edcv593/babida:9.4.1}
     container_name: babida
     platform: linux/amd64
     restart: unless-stopped
     network_mode: host
-    env_file:
-      - .env
+
     environment:
+      # ============================================================
+      # 只需要改这两行 ↓↓↓
+      # ============================================================
+      SHENZHUO_USER: ""
+      SHENZHUO_PASS: ""
+      # ============================================================
+      # 下面不用动
+      # ============================================================
+
       # 关键：清空代理变量。
       # Docker 守护进程/宿主配了代理时会自动注入到容器里，而客户端是 Go 程序
       # （用 net/http.ProxyFromEnvironment），会把登录请求发给这个代理，
@@ -32,9 +40,11 @@ services:
       ALL_PROXY: ""
       all_proxy: ""
       NO_PROXY: "127.0.0.1,localhost"
+
     volumes:
       # 客户端运行状态/配置持久化，避免重建容器后需要重新登录
       - babida-data:/usr/local/shenzhuo
+
     logging:
       driver: json-file
       options:
