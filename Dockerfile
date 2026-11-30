@@ -116,6 +116,8 @@ ENV SHENZHUO_BIN=/opt/shenzhuo/shenzhuo \
     SHENZHUO_VERSION=${SHENZHUO_VERSION} \
     SHENZHUO_RESTART=1 \
     SHENZHUO_RESTART_DELAY=10 \
+    SHENZHUO_USER="" \
+    SHENZHUO_PASS="" \
     HOME=/usr/local/shenzhuo
 
 WORKDIR /usr/local/shenzhuo
